@@ -47,9 +47,9 @@ include("${CLIB_SOURCE_DIR}/cmake/CommonLibSSE.cmake")
 
 add_commonlibsse_plugin(${PROJECT_NAME} MINIMUM_SKSE_VERSION 2.0.17 SOURCES
     src/plugin.cpp
-    src/FollowerProgress.cpp
-    src/FollowerPicker.cpp
-    src/MenuTest.cpp
+    # src/FollowerProgress.cpp
+    # src/FollowerPicker.cpp
+    # src/MenuTest.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
