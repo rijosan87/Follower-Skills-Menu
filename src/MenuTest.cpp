@@ -20,7 +20,7 @@ namespace FollowerSkillsMenu::MenuTest {
                 RE::SendHUDMessage::ShowHUDMessage("[FSM] Select a follower in the console first", nullptr, false);
                 return;
             }
-            logger::info("Selected follower: {}", follower->GetName());
+            OpenFor(follower);
         }
 
         class OpenKeyWatcher : public RE::BSTEventSink<RE::InputEvent*> {
@@ -45,6 +45,17 @@ namespace FollowerSkillsMenu::MenuTest {
                 return RE::BSEventNotifyControl::kContinue;
             }
         };
+    }
+
+    void OpenFor(RE::Actor* a_follower) {
+        auto* ui = RE::UI::GetSingleton();
+        if (!a_follower || !ui || ui->IsMenuOpen(RE::StatsMenu::MENU_NAME)) return;
+
+        logger::info("[FSM] opening StatsMenu for {} ({:08X}) level {}", a_follower->GetName(),
+                     a_follower->GetFormID(), a_follower->GetLevel());
+        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+            queue->AddMessage(RE::StatsMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
+        }
     }
 
     void RegisterInput() {
