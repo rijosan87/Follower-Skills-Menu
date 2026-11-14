@@ -55,6 +55,10 @@ add_commonlibsse_plugin(${PROJECT_NAME} MINIMUM_SKSE_VERSION 2.0.17 SOURCES
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_precompile_headers(${PROJECT_NAME} PRIVATE includes/PCH.h)
 
+# Output a PDB on every build
+target_compile_options(${PROJECT_NAME} PRIVATE /Zi)
+target_link_options(${PROJECT_NAME} PRIVATE /DEBUG /OPT:REF /OPT:ICF)
+
 # Silence spdlog/fmt's use of the deprecated stdext::checked_array_iterator (C4996).
 target_compile_definitions(${PROJECT_NAME} PRIVATE _SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING)
 
@@ -79,3 +83,14 @@ if(DEFINED OUTPUT_FOLDER)
         )
     endif()
 endif()
+
+# Archive the PDB to matching DLL version
+set(PDB_ARCHIVE "${CMAKE_SOURCE_DIR}/pdb-archive/${PROJECT_VERSION}")
+add_custom_command(
+    TARGET "${PROJECT_NAME}"
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${PDB_ARCHIVE}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:${PROJECT_NAME}>" "${PDB_ARCHIVE}/$<TARGET_PDB_FILE_NAME:${PROJECT_NAME}>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${PDB_ARCHIVE}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+    VERBATIM
+)
