@@ -1,5 +1,7 @@
 #include "../includes/PCH.h"
 
+#include "../includes/MenuTest.h"
+
 #include <ShlObj.h>
 
 namespace FollowerSkillsMenu {
@@ -28,6 +30,17 @@ namespace FollowerSkillsMenu {
 
         spdlog::set_default_logger(std::move(log));
     }
+
+    static void OnGameStage(SKSE::MessagingInterface::Message* stage) {
+        switch (stage->type) {
+            case SKSE::MessagingInterface::kInputLoaded:
+                MenuTest::RegisterInput();
+                break;
+
+            default:
+                break;
+        }
+    }
 }
 
 extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
@@ -35,6 +48,10 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
 
     SKSE::Init(a_skse);
     StartLogFile();
+
+    if (auto* messaging = SKSE::GetMessagingInterface()) {
+        messaging->RegisterListener(OnGameStage);
+    }
 
     logger::info("Follower Skills Menu loaded");
     return true;
