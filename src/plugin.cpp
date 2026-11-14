@@ -49,6 +49,8 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
     SKSE::Init(a_skse);
     StartLogFile();
 
+    MenuTest::Install();
+
     if (auto* messaging = SKSE::GetMessagingInterface()) {
         messaging->RegisterListener(OnGameStage);
     }

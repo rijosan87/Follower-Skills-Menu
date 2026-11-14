@@ -1,6 +1,7 @@
 #pragma once
 
 namespace FollowerSkillsMenu::MenuTest {
+    void Install();
     void RegisterInput();
-    void OpenFor(RE::Actor* a_follower);
+    void OpenSkillsMenuFor(RE::Actor* a_follower);
 }
