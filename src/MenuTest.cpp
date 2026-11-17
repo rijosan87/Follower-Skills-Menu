@@ -57,6 +57,36 @@ namespace FollowerSkillsMenu::MenuTest {
                 RedirectCalls(std::span{actorBaseCalls}, ActorBase, originalActorBase);
             }
         }
+		
+	// Hooks found by tracing the vanilla StatsMenu perk checks in Ghidra.
+	// Each address is a call to one of the functions in 1.6.1170.
+
+        namespace PerkStars {
+            // Redirect the perk ownership checks to the viewed follower.
+            // Covers perk descriptions, star states, line states, star text and rank selection.
+            constexpr std::uintptr_t hasPerkCalls[] = {0x96382f, 0x96c8a4, 0x96c919, 0x96bd7f,
+                                                       0x96be36, 0x96c005, 0x96863f, 0x961e30};
+            // Do the same for perk requirement checks.
+            constexpr std::uintptr_t requirementCalls[] = {0x96c8e3, 0x96bdd3, 0x96c040, 0x96c08d,
+                                                           0x968671, 0x961e66};
+
+            bool (*originalHasPerk)(RE::Actor*, RE::BGSPerk*) = nullptr;
+            bool (*originalRequirements)(void*, RE::TESObjectREFR*, void*) = nullptr;
+
+            bool HasPerk(RE::Actor* a_actor, RE::BGSPerk* a_perk) {
+                 // Followers store their perks on the base NPC, not the actor instance.
+                return originalHasPerk(ViewedFollower::FollowerIfPlayer(a_actor), a_perk);
+            }
+
+            bool MeetsRequirements(void* a_conditions, RE::TESObjectREFR* a_subject, void* a_unknown) {
+                return originalRequirements(a_conditions, ViewedFollower::FollowerIfPlayer(a_subject), a_unknown);
+            }
+
+            void Install() {
+                RedirectCalls(std::span{hasPerkCalls}, HasPerk, originalHasPerk);
+                RedirectCalls(std::span{requirementCalls}, MeetsRequirements, originalRequirements);
+            }
+        }
 
         bool hooksInstalled = false;
         constexpr std::uint32_t openKey = 0x4C;  // NumPad5 DirectInput scan code
@@ -142,6 +172,7 @@ namespace FollowerSkillsMenu::MenuTest {
         }
         SKSE::AllocTrampoline(14 * 32);
         Header::Install();
+        PerkStars::Install();
         hooksInstalled = true;
         logger::info("[FSM] menu hooks installed");
     }
