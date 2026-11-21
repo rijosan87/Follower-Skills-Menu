@@ -88,6 +88,45 @@ namespace FollowerSkillsMenu::MenuTest {
             }
         }
 
+        namespace CharacterLevel {
+            // Actor::GetLevel 0x140666d00  for perk min and header levels
+            constexpr std::uintptr_t getLevelCalls[] = {0x96c8c9, 0x96bdb9, 0x966852};
+            // Level XP 0x14077ae10, fills the header bar.
+            constexpr std::uintptr_t levelProgressCalls[] = {0x966846};
+            // Level up ready check 0x14077b400 in StatsMenu::ProcessMessage
+            constexpr std::uintptr_t levelUpReadyCalls[] = {0x9606b7};
+
+            std::uint16_t (*originalGetLevel)(RE::Actor*) = nullptr;
+            void (*originalLevelProgress)(void*, float*, float*) = nullptr;
+            bool (*originalLevelUpReady)(void*) = nullptr;
+
+            std::uint16_t GetLevel(RE::Actor* a_actor) {
+                return originalGetLevel(ViewedFollower::FollowerIfPlayer(a_actor));
+            }
+
+            void LevelProgress(void* a_playerSkills, float* a_xp, float* a_threshold) {
+                if (ViewedFollower::IsSet()) {
+                    // Followers earn no level XP
+                    *a_xp = 0.0f;
+                    *a_threshold = 1.0f;
+                    return;
+                }
+                originalLevelProgress(a_playerSkills, a_xp, a_threshold);
+            }
+
+            bool LevelUpReady(void* a_playerSkills) {
+                // Keep the player pending level up for the player only.
+                if (ViewedFollower::IsSet()) return false;
+                return originalLevelUpReady(a_playerSkills);
+            }
+
+            void Install() {
+                RedirectCalls(std::span{getLevelCalls}, GetLevel, originalGetLevel);
+                RedirectCalls(std::span{levelProgressCalls}, LevelProgress, originalLevelProgress);
+                RedirectCalls(std::span{levelUpReadyCalls}, LevelUpReady, originalLevelUpReady);
+            }
+        }
+
         bool hooksInstalled = false;
         constexpr std::uint32_t openKey = 0x4C;  // NumPad5 DirectInput scan code
 
@@ -173,6 +212,7 @@ namespace FollowerSkillsMenu::MenuTest {
         SKSE::AllocTrampoline(14 * 32);
         Header::Install();
         PerkStars::Install();
+        CharacterLevel::Install();
         hooksInstalled = true;
         logger::info("[FSM] menu hooks installed");
     }
