@@ -2,6 +2,8 @@
 
 #include "../includes/MenuTest.h"
 
+#include <Windows.h>
+#include <intrin.h>
 #include <span>
 
 namespace FollowerSkillsMenu::MenuTest {
@@ -127,6 +129,119 @@ namespace FollowerSkillsMenu::MenuTest {
             }
         }
 
+        // Empty when the DLL isn't loaded
+        struct ModuleRange {
+            std::uintptr_t begin = 0;
+            std::uintptr_t end = 0;
+
+            static ModuleRange Of(const wchar_t* a_dllName) {
+                ModuleRange range;
+                if (const auto module = GetModuleHandleW(a_dllName)) {
+                    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(module);
+                    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+                        reinterpret_cast<const std::byte*>(module) + dos->e_lfanew);
+                    range.begin = reinterpret_cast<std::uintptr_t>(module);
+                    range.end = range.begin + nt->OptionalHeader.SizeOfImage;
+                }
+                return range;
+            }
+
+            bool Contains(std::uintptr_t a_address) const { return a_address >= begin && a_address < end; }
+        };
+
+        // Only redirect Skills menu calls
+		// Custom Skills Framework draws the skill ring from its own DLL
+        bool CalledFromStatsMenu(const void* a_returnAddress) {
+            static const auto base = REL::Module::get().base();
+            static const auto customSkills = ModuleRange::Of(L"CustomSkills.dll");
+            // StatsMenu code.
+            static const std::uintptr_t menuBegin = base + 0x95f000;
+            static const std::uintptr_t menuEnd = base + 0x96d000;
+            // Value colour helper, Custom Skills Framework calls this
+            static const std::uintptr_t colorBegin = base + 0x97b0b0;
+            static const std::uintptr_t colorEnd = base + 0x97b180;
+            const auto address = reinterpret_cast<std::uintptr_t>(a_returnAddress);
+            const bool vanillaMenu = address >= menuBegin && address < menuEnd;
+            const bool vanillaValueColor = address >= colorBegin && address < colorEnd;
+            return vanillaMenu || vanillaValueColor || customSkills.Contains(address);
+        }
+
+        namespace ActorValues {
+            // Skill XP, progress arc and description card
+            constexpr std::uintptr_t skillProgressCalls[] = {0x962554, 0x9630cf};
+            // Health, Magicka and Stamina modifier calls
+            constexpr std::uintptr_t modifierCalls[] = {0x966bee, 0x966ecb, 0x967193};
+            // Value colour calls (green, red or white)
+            constexpr std::uintptr_t valueColorCalls[] = {0x962741, 0x966ce5, 0x966fb8, 0x96727b};
+
+            // Prevent followers from triggering Legendary reset at 100
+            constexpr float legendaryThreshold = 100.0f;
+
+            void (*originalSkillProgress)(void*, RE::ActorValue, float*, float*, float*, std::uint32_t*) = nullptr;
+            float (*originalModifier)(RE::Actor*, std::uint32_t, RE::ActorValue) = nullptr;
+            const char* (*originalValueColor)(RE::ActorValue) = nullptr;
+            REL::Relocation<float(RE::ActorValueOwner*, RE::ActorValue)> originalCurrentValue;
+            REL::Relocation<float(RE::ActorValueOwner*, RE::ActorValue)> originalBaseValue;
+
+            RE::ActorValueOwner* FollowerValues() { return ViewedFollower::Get()->AsActorValueOwner(); }
+
+            float CurrentValue(RE::ActorValueOwner* a_owner, RE::ActorValue a_value) {
+                if (ViewedFollower::IsSet() && CalledFromStatsMenu(_ReturnAddress())) {
+                    return FollowerValues()->GetActorValue(a_value);
+                }
+                return originalCurrentValue(a_owner, a_value);
+            }
+
+            float BaseValue(RE::ActorValueOwner* a_owner, RE::ActorValue a_value) {
+                if (ViewedFollower::IsSet() && CalledFromStatsMenu(_ReturnAddress())) {
+                    const float base = FollowerValues()->GetBaseActorValue(a_value);
+                    return (std::min)(base, legendaryThreshold - 1.0f);
+                }
+                return originalBaseValue(a_owner, a_value);
+            }
+
+            void SkillProgress(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
+                               float* a_threshold, std::uint32_t* a_legendaryCount) {
+                if (ViewedFollower::IsSet()) {
+                    // Get the followers actor values
+                    *a_level = FollowerValues()->GetBaseActorValue(a_skill);
+                    *a_xp = 0.0f;
+                    *a_threshold = 1.0f;
+                    *a_legendaryCount = 0;
+                    return;
+                }
+                originalSkillProgress(a_playerSkills, a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
+            }
+
+            float ModifierValue(RE::Actor* a_actor, std::uint32_t a_modifier, RE::ActorValue a_value) {
+                return originalModifier(ViewedFollower::FollowerIfPlayer(a_actor), a_modifier, a_value);
+            }
+
+            const char* ValueColor(RE::ActorValue a_value) {
+                auto* follower = ViewedFollower::Get();
+                if (!follower) return originalValueColor(a_value);
+
+                // Return the followers values called from the Skills menu
+                auto* values = follower->AsActorValueOwner();
+                const float difference = values->GetActorValue(a_value) -
+                                         (values->GetBaseActorValue(a_value) + ModifierValue(follower, 2, a_value));
+                if (difference < 0.0f) return "#FF0000";
+                if (difference > 0.0f) return "#189515";
+                return "#FFFFFF";
+            }
+
+            void Install() {
+                // The menu reads through the player ActorValueOwner vtable.
+                REL::Relocation<std::uintptr_t> playerValueOwner{RE::VTABLE_PlayerCharacter[5]};
+                originalCurrentValue = playerValueOwner.write_vfunc(1, CurrentValue);
+                originalBaseValue = playerValueOwner.write_vfunc(3, BaseValue);
+
+                RedirectCalls(std::span{skillProgressCalls}, SkillProgress, originalSkillProgress);
+                RedirectCalls(std::span{modifierCalls}, ModifierValue, originalModifier);
+                RedirectCalls(std::span{valueColorCalls}, ValueColor, originalValueColor);
+            }
+        }
+
         bool hooksInstalled = false;
         constexpr std::uint32_t openKey = 0x4C;  // NumPad5 DirectInput scan code
 
@@ -213,6 +328,7 @@ namespace FollowerSkillsMenu::MenuTest {
         Header::Install();
         PerkStars::Install();
         CharacterLevel::Install();
+        ActorValues::Install();
         hooksInstalled = true;
         logger::info("[FSM] menu hooks installed");
     }
