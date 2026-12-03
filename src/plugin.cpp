@@ -1,6 +1,7 @@
 #include "../includes/PCH.h"
 
 #include "../includes/MenuTest.h"
+#include "../includes/FollowerProgress.h"
 
 #include <ShlObj.h>
 
@@ -49,6 +50,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
     SKSE::Init(a_skse);
     StartLogFile();
 
+    FollowerProgress::RegisterSerialization();
     MenuTest::Install();
 
     if (auto* messaging = SKSE::GetMessagingInterface()) {
