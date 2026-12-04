@@ -1,6 +1,7 @@
 #include "../includes/PCH.h"
 
 #include "../includes/MenuTest.h"
+#include "../includes/FollowerProgress.h"
 
 #include <Windows.h>
 #include <intrin.h>
@@ -242,6 +243,46 @@ namespace FollowerSkillsMenu::MenuTest {
             }
         }
 
+        namespace Buying {
+            // StatsMenu::GetPerkPoints 0x1409673b0; hooked per call site since CSF patches the body
+            constexpr std::uintptr_t perkPointCalls[] = {0x963870, 0x962df4, 0x962e9f, 0x968aec, 0x961ad9,
+                                                         0x961f3d, 0x96209b, 0x95fd91, 0x960749};
+            // CommonLib's GetGameStatsData uses the SE offset, wrong on AE
+            constexpr std::ptrdiff_t playerPerkPointsOffset = 0xB09;
+
+            std::uint32_t (*originalPerkPoints)(void*) = nullptr;
+            REL::Relocation<void(RE::Actor*, RE::BGSPerk*, std::uint32_t)> originalPlayerAddPerk;
+
+            std::uint32_t PerkPoints(void* a_statsMenu) {
+                if (auto* follower = ViewedFollower::Get()) return FollowerProgress::PerkPoints(follower);
+                return originalPerkPoints(a_statsMenu);
+            }
+
+            std::uint8_t& PlayerPerkPoints() {
+                auto* player = reinterpret_cast<std::byte*>(RE::PlayerCharacter::GetSingleton());
+                return *reinterpret_cast<std::uint8_t*>(player + playerPerkPointsOffset);
+            }
+
+            // Give the perk to the follower and bump player points by 1 so the menu's -1 nets to 0
+            void PlayerAddPerk(RE::Actor* a_player, RE::BGSPerk* a_perk, std::uint32_t a_rank) {
+                auto* follower = ViewedFollower::Get();
+                if (follower && a_perk && CalledFromStatsMenu(_ReturnAddress())) {
+                    if (!FollowerProgress::BuyPerk(follower, a_perk)) {
+                        logger::warn("[FSM] could not buy '{}' for {}", a_perk->GetName(), follower->GetName());
+                    }
+                    if (auto& playerPoints = PlayerPerkPoints(); playerPoints < 255) ++playerPoints;
+                    return;
+                }
+                originalPlayerAddPerk(a_player, a_perk, a_rank);
+            }
+
+            void Install() {
+                RedirectCalls(std::span{perkPointCalls}, PerkPoints, originalPerkPoints);
+                REL::Relocation<std::uintptr_t> playerVtable{RE::VTABLE_PlayerCharacter[0]};
+                originalPlayerAddPerk = playerVtable.write_vfunc(0xFB, PlayerAddPerk);
+            }
+        }
+
         bool hooksInstalled = false;
         constexpr std::uint32_t openKey = 0x4C;  // NumPad5 DirectInput scan code
 
@@ -311,6 +352,7 @@ namespace FollowerSkillsMenu::MenuTest {
         auto* ui = RE::UI::GetSingleton();
         if (!a_follower || !ui || ui->IsMenuOpen(RE::StatsMenu::MENU_NAME)) return;
 
+        FollowerProgress::CatchUpWithLevel(a_follower);
         ViewedFollower::Show(a_follower);
         logger::info("[FSM] opening StatsMenu for {} ({:08X}) level {}", a_follower->GetName(),
                      a_follower->GetFormID(), a_follower->GetLevel());
@@ -329,6 +371,7 @@ namespace FollowerSkillsMenu::MenuTest {
         PerkStars::Install();
         CharacterLevel::Install();
         ActorValues::Install();
+        Buying::Install();
         hooksInstalled = true;
         logger::info("[FSM] menu hooks installed");
     }
