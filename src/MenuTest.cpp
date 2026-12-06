@@ -1,7 +1,7 @@
 #include "../includes/PCH.h"
 
-#include "../includes/MenuTest.h"
 #include "../includes/FollowerProgress.h"
+#include "../includes/MenuTest.h"
 
 #include <Windows.h>
 #include <intrin.h>
@@ -13,11 +13,11 @@ namespace FollowerSkillsMenu::MenuTest {
 
         class ViewedFollower {
         public:
-            static void Show(RE::Actor* a_follower) { follower = a_follower; } 		//  Remember the selected follower
+            static void Show(RE::Actor* a_follower) { follower = a_follower; }
             static void Clear() { follower = nullptr; }
             static bool IsSet() { return follower != nullptr; }
             static RE::Actor* Get() { return follower; }
-			// Give the follower instead of player
+
             template <class T>
             static T* FollowerIfPlayer(T* a_asked) {
                 if (follower && a_asked && a_asked == RE::PlayerCharacter::GetSingleton()) {
@@ -30,107 +30,6 @@ namespace FollowerSkillsMenu::MenuTest {
             static inline RE::Actor* follower = nullptr;
         };
 
-        template <class Fn>
-        void RedirectCalls(std::span<const std::uintptr_t> a_callSites, Fn* a_replacement, Fn*& a_original) {
-            auto& trampoline = SKSE::GetTrampoline();
-            for (const auto rva : a_callSites) {
-                const auto site = REL::Module::get().base() + rva;
-                const auto original = trampoline.write_call<5>(site, a_replacement);
-                if (!a_original) a_original = reinterpret_cast<Fn*>(original);
-            }
-        }
-
-        namespace Header {
-            // 0x1402ea5a0 (actor) -> display name of the actor's base.
-            constexpr std::uintptr_t nameCalls[] = {0x966754};
-            // 0x14068b1b0 (actor) -> base TESNPC; the menu reads the race name from it.
-            constexpr std::uintptr_t actorBaseCalls[] = {0x966a06};
-
-            const char* (*originalName)(RE::Actor*) = nullptr;
-            RE::TESNPC* (*originalActorBase)(RE::Actor*) = nullptr;
-
-            const char* Name(RE::Actor* a_actor) { return originalName(ViewedFollower::FollowerIfPlayer(a_actor)); }
-
-            RE::TESNPC* ActorBase(RE::Actor* a_actor) {
-                return originalActorBase(ViewedFollower::FollowerIfPlayer(a_actor));
-            }
-
-            void Install() {
-                RedirectCalls(std::span{nameCalls}, Name, originalName);
-                RedirectCalls(std::span{actorBaseCalls}, ActorBase, originalActorBase);
-            }
-        }
-		
-	// Hooks found by tracing the vanilla StatsMenu perk checks in Ghidra.
-	// Each address is a call to one of the functions in 1.6.1170.
-
-        namespace PerkStars {
-            // Redirect the perk ownership checks to the viewed follower.
-            // Covers perk descriptions, star states, line states, star text and rank selection.
-            constexpr std::uintptr_t hasPerkCalls[] = {0x96382f, 0x96c8a4, 0x96c919, 0x96bd7f,
-                                                       0x96be36, 0x96c005, 0x96863f, 0x961e30};
-            // Do the same for perk requirement checks.
-            constexpr std::uintptr_t requirementCalls[] = {0x96c8e3, 0x96bdd3, 0x96c040, 0x96c08d,
-                                                           0x968671, 0x961e66};
-
-            bool (*originalHasPerk)(RE::Actor*, RE::BGSPerk*) = nullptr;
-            bool (*originalRequirements)(void*, RE::TESObjectREFR*, void*) = nullptr;
-
-            bool HasPerk(RE::Actor* a_actor, RE::BGSPerk* a_perk) {
-                 // Followers store their perks on the base NPC, not the actor instance.
-                return originalHasPerk(ViewedFollower::FollowerIfPlayer(a_actor), a_perk);
-            }
-
-            bool MeetsRequirements(void* a_conditions, RE::TESObjectREFR* a_subject, void* a_unknown) {
-                return originalRequirements(a_conditions, ViewedFollower::FollowerIfPlayer(a_subject), a_unknown);
-            }
-
-            void Install() {
-                RedirectCalls(std::span{hasPerkCalls}, HasPerk, originalHasPerk);
-                RedirectCalls(std::span{requirementCalls}, MeetsRequirements, originalRequirements);
-            }
-        }
-
-        namespace CharacterLevel {
-            // Actor::GetLevel 0x140666d00  for perk min and header levels
-            constexpr std::uintptr_t getLevelCalls[] = {0x96c8c9, 0x96bdb9, 0x966852};
-            // Level XP 0x14077ae10, fills the header bar.
-            constexpr std::uintptr_t levelProgressCalls[] = {0x966846};
-            // Level up ready check 0x14077b400 in StatsMenu::ProcessMessage
-            constexpr std::uintptr_t levelUpReadyCalls[] = {0x9606b7};
-
-            std::uint16_t (*originalGetLevel)(RE::Actor*) = nullptr;
-            void (*originalLevelProgress)(void*, float*, float*) = nullptr;
-            bool (*originalLevelUpReady)(void*) = nullptr;
-
-            std::uint16_t GetLevel(RE::Actor* a_actor) {
-                return originalGetLevel(ViewedFollower::FollowerIfPlayer(a_actor));
-            }
-
-            void LevelProgress(void* a_playerSkills, float* a_xp, float* a_threshold) {
-                if (ViewedFollower::IsSet()) {
-                    // Followers earn no level XP
-                    *a_xp = 0.0f;
-                    *a_threshold = 1.0f;
-                    return;
-                }
-                originalLevelProgress(a_playerSkills, a_xp, a_threshold);
-            }
-
-            bool LevelUpReady(void* a_playerSkills) {
-                // Keep the player pending level up for the player only.
-                if (ViewedFollower::IsSet()) return false;
-                return originalLevelUpReady(a_playerSkills);
-            }
-
-            void Install() {
-                RedirectCalls(std::span{getLevelCalls}, GetLevel, originalGetLevel);
-                RedirectCalls(std::span{levelProgressCalls}, LevelProgress, originalLevelProgress);
-                RedirectCalls(std::span{levelUpReadyCalls}, LevelUpReady, originalLevelUpReady);
-            }
-        }
-
-        // Empty when the DLL isn't loaded
         struct ModuleRange {
             std::uintptr_t begin = 0;
             std::uintptr_t end = 0;
@@ -150,30 +49,145 @@ namespace FollowerSkillsMenu::MenuTest {
             bool Contains(std::uintptr_t a_address) const { return a_address >= begin && a_address < end; }
         };
 
-        // Only redirect Skills menu calls
-		// Custom Skills Framework draws the skill ring from its own DLL
+        // Pick build by version since IsAE is true on 1.7.104 too
+        enum class GameBuild { kSE1597, kAE1170, kAE17104, kUnsupported };
+
+        GameBuild CurrentBuild() {
+            static const GameBuild build = [] {
+                const auto version = REL::Module::get().version();
+                if (version == REL::Version(1, 5, 97, 0)) return GameBuild::kSE1597;
+                if (version == REL::Version(1, 6, 1170, 0)) return GameBuild::kAE1170;
+                if (version == REL::Version(1, 7, 104, 0)) return GameBuild::kAE17104;
+                return GameBuild::kUnsupported;
+            }();
+            return build;
+        }
+
+        template <class T>
+        T ForBuild(T a_se, T a_ae, T a_17104) {
+            switch (CurrentBuild()) {
+                case GameBuild::kAE1170: return a_ae;
+                case GameBuild::kAE17104: return a_17104;
+                default: return a_se;
+            }
+        }
+
+        // Custom Skills Framework draws the skill ring from its own DLL
         bool CalledFromStatsMenu(const void* a_returnAddress) {
             static const auto base = REL::Module::get().base();
             static const auto customSkills = ModuleRange::Of(L"CustomSkills.dll");
-            // StatsMenu code.
-            static const std::uintptr_t menuBegin = base + 0x95f000;
-            static const std::uintptr_t menuEnd = base + 0x96d000;
-            // Value colour helper, Custom Skills Framework calls this
-            static const std::uintptr_t colorBegin = base + 0x97b0b0;
-            static const std::uintptr_t colorEnd = base + 0x97b180;
+            static const std::uintptr_t menuBegin = base + ForBuild(0x8be900, 0x95f000, 0x976340);
+            static const std::uintptr_t menuEnd = base + ForBuild(0x8cd000, 0x96d000, 0x984380);
+            static const std::uintptr_t colorBegin = base + ForBuild(0x8dab00, 0x97b0b0, 0x992510);
+            static const std::uintptr_t colorEnd = base + ForBuild(0x8dabc0, 0x97b180, 0x9925e0);
             const auto address = reinterpret_cast<std::uintptr_t>(a_returnAddress);
             const bool vanillaMenu = address >= menuBegin && address < menuEnd;
             const bool vanillaValueColor = address >= colorBegin && address < colorEnd;
             return vanillaMenu || vanillaValueColor || customSkills.Contains(address);
         }
 
+        std::span<const std::uintptr_t> ForRuntime(std::span<const std::uintptr_t> a_se,
+                                                   std::span<const std::uintptr_t> a_ae,
+                                                   std::span<const std::uintptr_t> a_17104) {
+            return ForBuild(a_se, a_ae, a_17104);
+        }
+
+        template <class Fn>
+        void RedirectCalls(std::span<const std::uintptr_t> a_callSites, Fn* a_replacement, Fn*& a_original) {
+            auto& trampoline = SKSE::GetTrampoline();
+            for (const auto rva : a_callSites) {
+                const auto site = REL::Module::get().base() + rva;
+                const auto original = trampoline.write_call<5>(site, a_replacement);
+                if (!a_original) a_original = reinterpret_cast<Fn*>(original);
+            }
+        }
+
+        namespace PerkStars {
+            constexpr std::uintptr_t hasPerkCallsSE[] = {0x8c3407, 0x8cc8a4, 0x8cc919, 0x8cbd2e,
+                                                         0x8cbde6, 0x8cbfb2, 0x8c80ef, 0x8c1a3f};
+            constexpr std::uintptr_t hasPerkCallsAE[] = {0x96382f, 0x96c8a4, 0x96c919, 0x96bd7f,
+                                                         0x96be36, 0x96c005, 0x96863f, 0x961e30};
+            constexpr std::uintptr_t hasPerkCalls17104[] = {0x97ab6f, 0x983c24, 0x983c99, 0x9830ff,
+                                                            0x9831b6, 0x983385, 0x97f99f, 0x979170};
+
+            constexpr std::uintptr_t requirementCallsSE[] = {0x8cc8e3, 0x8cbd82, 0x8cbfed, 0x8cc03a,
+                                                             0x8c8121, 0x8c1a75};
+            constexpr std::uintptr_t requirementCallsAE[] = {0x96c8e3, 0x96bdd3, 0x96c040, 0x96c08d,
+                                                             0x968671, 0x961e66};
+            constexpr std::uintptr_t requirementCalls17104[] = {0x983c63, 0x983153, 0x9833c0, 0x98340d,
+                                                                0x97f9d1, 0x9791a6};
+
+            bool (*originalHasPerk)(RE::Actor*, RE::BGSPerk*) = nullptr;
+            bool (*originalRequirements)(void*, RE::TESObjectREFR*, void*) = nullptr;
+
+            bool HasPerk(RE::Actor* a_actor, RE::BGSPerk* a_perk) {
+                return originalHasPerk(ViewedFollower::FollowerIfPlayer(a_actor), a_perk);
+            }
+
+            bool MeetsRequirements(void* a_conditions, RE::TESObjectREFR* a_subject, void* a_unknown) {
+                return originalRequirements(a_conditions, ViewedFollower::FollowerIfPlayer(a_subject), a_unknown);
+            }
+
+            void Install() {
+                RedirectCalls(ForRuntime(hasPerkCallsSE, hasPerkCallsAE, hasPerkCalls17104), HasPerk, originalHasPerk);
+                RedirectCalls(ForRuntime(requirementCallsSE, requirementCallsAE, requirementCalls17104), MeetsRequirements, originalRequirements);
+            }
+        }
+
+        namespace CharacterLevel {
+            constexpr std::uintptr_t getLevelCallsSE[] = {0x8cc8c9, 0x8cbd68, 0x8c63a2};
+            constexpr std::uintptr_t getLevelCallsAE[] = {0x96c8c9, 0x96bdb9, 0x966852};
+            constexpr std::uintptr_t getLevelCalls17104[] = {0x983c49, 0x983139, 0x97dbb2};
+
+            constexpr std::uintptr_t levelProgressCallsSE[] = {0x8c6396};
+            constexpr std::uintptr_t levelProgressCallsAE[] = {0x966846};
+            constexpr std::uintptr_t levelProgressCalls17104[] = {0x97dba6};
+
+            constexpr std::uintptr_t levelUpReadyCallsSE[] = {0x8c0283};
+            constexpr std::uintptr_t levelUpReadyCallsAE[] = {0x9606b7};
+            constexpr std::uintptr_t levelUpReadyCalls17104[] = {0x9779f7};
+
+            std::uint16_t (*originalGetLevel)(RE::Actor*) = nullptr;
+            bool (*originalLevelUpReady)(void*) = nullptr;
+            void (*originalLevelProgress)(void*, float*, float*) = nullptr;
+
+            bool LevelUpReady(void* a_playerSkills) {
+                if (ViewedFollower::IsSet()) return false;
+                return originalLevelUpReady(a_playerSkills);
+            }
+
+            std::uint16_t GetLevel(RE::Actor* a_actor) {
+                return originalGetLevel(ViewedFollower::FollowerIfPlayer(a_actor));
+            }
+
+            void LevelProgress(void* a_playerSkills, float* a_xp, float* a_threshold) {
+                if (ViewedFollower::IsSet()) {
+                    *a_xp = 0.0f;
+                    *a_threshold = 1.0f;
+                    return;
+                }
+                originalLevelProgress(a_playerSkills, a_xp, a_threshold);
+            }
+
+            void Install() {
+                RedirectCalls(ForRuntime(getLevelCallsSE, getLevelCallsAE, getLevelCalls17104), GetLevel, originalGetLevel);
+                RedirectCalls(ForRuntime(levelProgressCallsSE, levelProgressCallsAE, levelProgressCalls17104), LevelProgress, originalLevelProgress);
+                RedirectCalls(ForRuntime(levelUpReadyCallsSE, levelUpReadyCallsAE, levelUpReadyCalls17104), LevelUpReady, originalLevelUpReady);
+            }
+        }
+
         namespace ActorValues {
-            // Skill XP, progress arc and description card
-            constexpr std::uintptr_t skillProgressCalls[] = {0x962554, 0x9630cf};
-            // Health, Magicka and Stamina modifier calls
-            constexpr std::uintptr_t modifierCalls[] = {0x966bee, 0x966ecb, 0x967193};
-            // Value colour calls (green, red or white)
-            constexpr std::uintptr_t valueColorCalls[] = {0x962741, 0x966ce5, 0x966fb8, 0x96727b};
+            constexpr std::uintptr_t skillProgressCallsSE[] = {0x8c21c3, 0x8c2cc2};
+            constexpr std::uintptr_t skillProgressCallsAE[] = {0x962554, 0x9630cf};
+            constexpr std::uintptr_t skillProgressCalls17104[] = {0x979894, 0x97a40f};
+
+            constexpr std::uintptr_t modifierCallsSE[] = {0x8c674e, 0x8c6a2a, 0x8c6cfc};
+            constexpr std::uintptr_t modifierCallsAE[] = {0x966bee, 0x966ecb, 0x967193};
+            constexpr std::uintptr_t modifierCalls17104[] = {0x97df4e, 0x97e22b, 0x97e4f3};
+
+            constexpr std::uintptr_t valueColorCallsSE[] = {0x8c23b1, 0x8c6845, 0x8c6b17, 0x8c6de4};
+            constexpr std::uintptr_t valueColorCallsAE[] = {0x962741, 0x966ce5, 0x966fb8, 0x96727b};
+            constexpr std::uintptr_t valueColorCalls17104[] = {0x979a81, 0x97e045, 0x97e318, 0x97e5db};
 
             // Prevent followers from triggering Legendary reset at 100
             constexpr float legendaryThreshold = 100.0f;
@@ -204,7 +218,6 @@ namespace FollowerSkillsMenu::MenuTest {
             void SkillProgress(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
                                float* a_threshold, std::uint32_t* a_legendaryCount) {
                 if (ViewedFollower::IsSet()) {
-                    // Get the followers actor values
                     *a_level = FollowerValues()->GetBaseActorValue(a_skill);
                     *a_xp = 0.0f;
                     *a_threshold = 1.0f;
@@ -222,7 +235,6 @@ namespace FollowerSkillsMenu::MenuTest {
                 auto* follower = ViewedFollower::Get();
                 if (!follower) return originalValueColor(a_value);
 
-                // Return the followers values called from the Skills menu
                 auto* values = follower->AsActorValueOwner();
                 const float difference = values->GetActorValue(a_value) -
                                          (values->GetBaseActorValue(a_value) + ModifierValue(follower, 2, a_value));
@@ -232,23 +244,51 @@ namespace FollowerSkillsMenu::MenuTest {
             }
 
             void Install() {
-                // The menu reads through the player ActorValueOwner vtable.
                 REL::Relocation<std::uintptr_t> playerValueOwner{RE::VTABLE_PlayerCharacter[5]};
                 originalCurrentValue = playerValueOwner.write_vfunc(1, CurrentValue);
                 originalBaseValue = playerValueOwner.write_vfunc(3, BaseValue);
 
-                RedirectCalls(std::span{skillProgressCalls}, SkillProgress, originalSkillProgress);
-                RedirectCalls(std::span{modifierCalls}, ModifierValue, originalModifier);
-                RedirectCalls(std::span{valueColorCalls}, ValueColor, originalValueColor);
+                RedirectCalls(ForRuntime(skillProgressCallsSE, skillProgressCallsAE, skillProgressCalls17104), SkillProgress, originalSkillProgress);
+                RedirectCalls(ForRuntime(modifierCallsSE, modifierCallsAE, modifierCalls17104), ModifierValue, originalModifier);
+                RedirectCalls(ForRuntime(valueColorCallsSE, valueColorCallsAE, valueColorCalls17104), ValueColor, originalValueColor);
+            }
+        }
+
+        namespace Header {
+            constexpr std::uintptr_t nameCallsSE[] = {0x8c62a4};
+            constexpr std::uintptr_t nameCallsAE[] = {0x966754};
+            constexpr std::uintptr_t nameCalls17104[] = {0x97dab4};
+
+            constexpr std::uintptr_t actorBaseCallsSE[] = {0x8c655c};
+            constexpr std::uintptr_t actorBaseCallsAE[] = {0x966a06};
+            constexpr std::uintptr_t actorBaseCalls17104[] = {0x97dd66};
+
+            const char* (*originalName)(RE::Actor*) = nullptr;
+            RE::TESNPC* (*originalActorBase)(RE::Actor*) = nullptr;
+
+            const char* Name(RE::Actor* a_actor) { return originalName(ViewedFollower::FollowerIfPlayer(a_actor)); }
+
+            RE::TESNPC* ActorBase(RE::Actor* a_actor) {
+                return originalActorBase(ViewedFollower::FollowerIfPlayer(a_actor));
+            }
+
+            void Install() {
+                RedirectCalls(ForRuntime(nameCallsSE, nameCallsAE, nameCalls17104), Name, originalName);
+                RedirectCalls(ForRuntime(actorBaseCallsSE, actorBaseCallsAE, actorBaseCalls17104), ActorBase, originalActorBase);
             }
         }
 
         namespace Buying {
-            // StatsMenu::GetPerkPoints 0x1409673b0; hooked per call site since CSF patches the body
-            constexpr std::uintptr_t perkPointCalls[] = {0x963870, 0x962df4, 0x962e9f, 0x968aec, 0x961ad9,
-                                                         0x961f3d, 0x96209b, 0x95fd91, 0x960749};
+            // StatsMenu::GetPerkPoints; hooked per call site since CSF patches the body
+            constexpr std::uintptr_t perkPointCallsSE[] = {0x8c3456, 0x8c29f4, 0x8c2a9f, 0x8c852b, 0x8c1662,
+                                                           0x8c1b5a, 0x8c1cb8, 0x8bfa4d, 0x8c0315};
+            constexpr std::uintptr_t perkPointCallsAE[] = {0x963870, 0x962df4, 0x962e9f, 0x968aec, 0x961ad9,
+                                                           0x961f3d, 0x96209b, 0x95fd91, 0x960749};
+            constexpr std::uintptr_t perkPointCalls17104[] = {0x97abb0, 0x97a134, 0x97a1df, 0x97fe4c, 0x978e19,
+                                                              0x97927d, 0x9793db, 0x9770d1, 0x977a89};
+
             // CommonLib's GetGameStatsData uses the SE offset, wrong on AE
-            constexpr std::ptrdiff_t playerPerkPointsOffset = 0xB09;
+            std::ptrdiff_t PlayerPerkPointsOffset() { return ForBuild<std::ptrdiff_t>(0xB01, 0xB09, 0xB11); }
 
             std::uint32_t (*originalPerkPoints)(void*) = nullptr;
             REL::Relocation<void(RE::Actor*, RE::BGSPerk*, std::uint32_t)> originalPlayerAddPerk;
@@ -260,7 +300,7 @@ namespace FollowerSkillsMenu::MenuTest {
 
             std::uint8_t& PlayerPerkPoints() {
                 auto* player = reinterpret_cast<std::byte*>(RE::PlayerCharacter::GetSingleton());
-                return *reinterpret_cast<std::uint8_t*>(player + playerPerkPointsOffset);
+                return *reinterpret_cast<std::uint8_t*>(player + PlayerPerkPointsOffset());
             }
 
             // Give the perk to the follower and bump player points by 1 so the menu's -1 nets to 0
@@ -277,10 +317,72 @@ namespace FollowerSkillsMenu::MenuTest {
             }
 
             void Install() {
-                RedirectCalls(std::span{perkPointCalls}, PerkPoints, originalPerkPoints);
+                RedirectCalls(ForRuntime(perkPointCallsSE, perkPointCallsAE, perkPointCalls17104), PerkPoints, originalPerkPoints);
                 REL::Relocation<std::uintptr_t> playerVtable{RE::VTABLE_PlayerCharacter[0]};
                 originalPlayerAddPerk = playerVtable.write_vfunc(0xFB, PlayerAddPerk);
             }
+        }
+
+        struct CallSiteGroup {
+            const char* name;
+            std::span<const std::uintptr_t> sites;
+            REL::RelocationID target;
+        };
+
+        std::vector<CallSiteGroup> CallSiteGroups() {
+            return {
+                {"HasPerk", ForRuntime(PerkStars::hasPerkCallsSE, PerkStars::hasPerkCallsAE, PerkStars::hasPerkCalls17104), REL::RelocationID(36690, 37698)},
+                {"requirements", ForRuntime(PerkStars::requirementCallsSE, PerkStars::requirementCallsAE, PerkStars::requirementCalls17104), REL::RelocationID(29074, 29888)},
+                {"GetLevel", ForRuntime(CharacterLevel::getLevelCallsSE, CharacterLevel::getLevelCallsAE, CharacterLevel::getLevelCalls17104), REL::RelocationID(36344, 37334)},
+                {"level XP", ForRuntime(CharacterLevel::levelProgressCallsSE, CharacterLevel::levelProgressCallsAE, CharacterLevel::levelProgressCalls17104), REL::RelocationID(40553, 41560)},
+                {"level-up ready", ForRuntime(CharacterLevel::levelUpReadyCallsSE, CharacterLevel::levelUpReadyCallsAE, CharacterLevel::levelUpReadyCalls17104), REL::RelocationID(40558, 41565)},
+                {"skill XP", ForRuntime(ActorValues::skillProgressCallsSE, ActorValues::skillProgressCallsAE, ActorValues::skillProgressCalls17104), REL::RelocationID(40552, 41559)},
+                {"AV modifier", ForRuntime(ActorValues::modifierCallsSE, ActorValues::modifierCallsAE, ActorValues::modifierCalls17104), REL::RelocationID(37524, 38469)},
+                {"value colour", ForRuntime(ActorValues::valueColorCallsSE, ActorValues::valueColorCallsAE, ActorValues::valueColorCalls17104), REL::RelocationID(52059, 52945)},
+                {"name", ForRuntime(Header::nameCallsSE, Header::nameCallsAE, Header::nameCalls17104), REL::RelocationID(19355, 19782)},
+                {"actor base", ForRuntime(Header::actorBaseCallsSE, Header::actorBaseCallsAE, Header::actorBaseCalls17104), REL::RelocationID(36675, 37683)},
+                {"perk points", ForRuntime(Buying::perkPointCallsSE, Buying::perkPointCallsAE, Buying::perkPointCalls17104), REL::RelocationID(51664, 52537)},
+            };
+        }
+
+        std::uintptr_t CallTarget(std::uintptr_t a_site) {
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
+            if (bytes[0] != 0xE8) return 0;
+            std::int32_t offset = 0;
+            std::memcpy(&offset, bytes + 1, sizeof(offset));
+            return a_site + 5 + offset;
+        }
+
+        // Sites already hooked by another DLL pass and are chained
+        bool CallSiteMatches(const CallSiteGroup& a_group, std::uintptr_t a_rva) {
+            static const auto base = REL::Module::get().base();
+            static const auto gameExe = ModuleRange::Of(nullptr);
+            const auto target = CallTarget(base + a_rva);
+            if (target == a_group.target.address()) return true;
+            if (target == 0) {
+                logger::error("[FSM] {} call site {:X} is not a call", a_group.name, a_rva);
+                return false;
+            }
+            if (!gameExe.Contains(target)) {
+                logger::info("[FSM] {} call site {:X} already hooked by another mod, chaining", a_group.name, a_rva);
+                return true;
+            }
+            logger::error("[FSM] {} call site {:X} calls {:X}, expected {:X}", a_group.name, a_rva, target - base,
+                          a_group.target.address() - base);
+            return false;
+        }
+
+        bool AllCallSitesMatch() {
+            bool allMatch = true;
+            for (const auto& group : CallSiteGroups()) {
+                std::size_t matched = 0;
+                for (const auto rva : group.sites) {
+                    if (CallSiteMatches(group, rva)) ++matched;
+                }
+                logger::info("[FSM] {}: {}/{} call sites ok", group.name, matched, group.sites.size());
+                if (matched != group.sites.size()) allMatch = false;
+            }
+            return allMatch;
         }
 
         bool hooksInstalled = false;
@@ -323,14 +425,13 @@ namespace FollowerSkillsMenu::MenuTest {
         class OpenKeyWatcher : public RE::BSTEventSink<RE::InputEvent*> {
         public:
             static OpenKeyWatcher* GetSingleton() {
-                static OpenKeyWatcher singleton;
-                return &singleton;
+                static OpenKeyWatcher watcher;
+                return &watcher;
             }
 
             RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_events,
                                                   RE::BSTEventSource<RE::InputEvent*>*) override {
                 auto* ui = RE::UI::GetSingleton();
-                // Paused covers the console, where numpad digits are typed.
                 if (!a_events || !ui || ui->GameIsPaused()) return RE::BSEventNotifyControl::kContinue;
 
                 for (auto* event = *a_events; event; event = event->next) {
@@ -346,7 +447,7 @@ namespace FollowerSkillsMenu::MenuTest {
 
     void OpenSkillsMenuFor(RE::Actor* a_follower) {
         if (!hooksInstalled) {
-            RE::SendHUDMessage::ShowHUDMessage("[FSM] Menu hooks not installed (AE 1.6.1170 only)", nullptr, false);
+            RE::SendHUDMessage::ShowHUDMessage("[FSM] Menu hooks not installed (needs 1.5.97, 1.6.1170 or 1.7.104)", nullptr, false);
             return;
         }
         auto* ui = RE::UI::GetSingleton();
@@ -362,15 +463,19 @@ namespace FollowerSkillsMenu::MenuTest {
     }
 
     void Install() {
-        if (REL::Module::get().version() != REL::Version(1, 6, 1170, 0)) {
-            logger::warn("[FSM] menu hooks skipped: offsets are AE 1.6.1170 only");
+        if (CurrentBuild() == GameBuild::kUnsupported) {
+            logger::warn("[FSM] menu hooks skipped: call sites cover 1.5.97, 1.6.1170 and 1.7.104 only");
+            return;
+        }
+        if (!AllCallSitesMatch()) {
+            logger::error("[FSM] menu hooks skipped: call sites do not match this game build");
             return;
         }
         SKSE::AllocTrampoline(14 * 32);
-        Header::Install();
         PerkStars::Install();
         CharacterLevel::Install();
         ActorValues::Install();
+        Header::Install();
         Buying::Install();
         hooksInstalled = true;
         logger::info("[FSM] menu hooks installed");
