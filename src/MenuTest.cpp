@@ -102,6 +102,36 @@ namespace FollowerSkillsMenu::MenuTest {
             }
         }
 
+        std::uintptr_t CallTarget(std::uintptr_t a_site) {
+            const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
+            if (bytes[0] != 0xE8) return 0;
+            std::int32_t offset = 0;
+            std::memcpy(&offset, bytes + 1, sizeof(offset));
+            return a_site + 5 + offset;
+        }
+
+        bool CallReaches(std::uintptr_t a_target, const void* a_function) {
+            const auto function = reinterpret_cast<std::uintptr_t>(a_function);
+            if (a_target == function) return true;
+            const auto* jump = reinterpret_cast<const std::uint8_t*>(a_target);
+            const bool absoluteJump = jump[0] == 0xFF && jump[1] == 0x25 && jump[2] == 0 && jump[3] == 0 &&
+                                      jump[4] == 0 && jump[5] == 0;
+            if (!absoluteJump) return false;
+            std::uintptr_t destination = 0;
+            std::memcpy(&destination, jump + 6, sizeof(destination));
+            return destination == function;
+        }
+
+        // A mod that hooks one of our sites after us (Experience.dll) replaces our redirect, so take it back and chain to it
+        template <class Fn>
+        void ReclaimCallSite(const char* a_name, std::uintptr_t a_rva, Fn* a_replacement, Fn*& a_original) {
+            const auto site = REL::Module::get().base() + a_rva;
+            const auto target = CallTarget(site);
+            if (target == 0 || CallReaches(target, a_replacement)) return;
+            a_original = reinterpret_cast<Fn*>(SKSE::GetTrampoline().write_call<5>(site, a_replacement));
+            logger::info("[FSM] {} call site {:X} was taken by another mod, took it back and chained", a_name, a_rva);
+        }
+
         namespace PerkStars {
             constexpr std::uintptr_t hasPerkCallsSE[] = {0x8c3407, 0x8cc8a4, 0x8cc919, 0x8cbd2e,
                                                          0x8cbde6, 0x8cbfb2, 0x8c80ef, 0x8c1a3f};
@@ -153,7 +183,16 @@ namespace FollowerSkillsMenu::MenuTest {
 
             bool LevelUpReady(void* a_playerSkills) {
                 if (ViewedFollower::IsSet()) return false;
-                return originalLevelUpReady(a_playerSkills);
+                // The mod we chain to may call our old hook back, go to the game function then
+                static thread_local bool inside = false;
+                if (inside) {
+                    static REL::Relocation<bool(void*)> gameLevelUpReady{REL::RelocationID(40558, 41565)};
+                    return gameLevelUpReady(a_playerSkills);
+                }
+                inside = true;
+                const bool ready = originalLevelUpReady(a_playerSkills);
+                inside = false;
+                return ready;
             }
 
             std::uint16_t GetLevel(RE::Actor* a_actor) {
@@ -174,12 +213,20 @@ namespace FollowerSkillsMenu::MenuTest {
                 RedirectCalls(ForRuntime(levelProgressCallsSE, levelProgressCallsAE, levelProgressCalls17104), LevelProgress, originalLevelProgress);
                 RedirectCalls(ForRuntime(levelUpReadyCallsSE, levelUpReadyCallsAE, levelUpReadyCalls17104), LevelUpReady, originalLevelUpReady);
             }
+
+            void Reclaim() {
+                const auto site = ForRuntime(levelUpReadyCallsSE, levelUpReadyCallsAE, levelUpReadyCalls17104)[0];
+                ReclaimCallSite("level-up ready", site, LevelUpReady, originalLevelUpReady);
+            }
         }
 
         namespace ActorValues {
-            constexpr std::uintptr_t skillProgressCallsSE[] = {0x8c21c3, 0x8c2cc2};
-            constexpr std::uintptr_t skillProgressCallsAE[] = {0x962554, 0x9630cf};
-            constexpr std::uintptr_t skillProgressCalls17104[] = {0x979894, 0x97a40f};
+            constexpr std::uintptr_t skillRingCallsSE[] = {0x8c21c3};
+            constexpr std::uintptr_t skillRingCallsAE[] = {0x962554};
+            constexpr std::uintptr_t skillRingCalls17104[] = {0x979894};
+            constexpr std::uintptr_t skillCardCallsSE[] = {0x8c2cc2};
+            constexpr std::uintptr_t skillCardCallsAE[] = {0x9630cf};
+            constexpr std::uintptr_t skillCardCalls17104[] = {0x97a40f};
 
             constexpr std::uintptr_t modifierCallsSE[] = {0x8c674e, 0x8c6a2a, 0x8c6cfc};
             constexpr std::uintptr_t modifierCallsAE[] = {0x966bee, 0x966ecb, 0x967193};
@@ -192,7 +239,9 @@ namespace FollowerSkillsMenu::MenuTest {
             // Prevent followers from triggering Legendary reset at 100
             constexpr float legendaryThreshold = 100.0f;
 
-            void (*originalSkillProgress)(void*, RE::ActorValue, float*, float*, float*, std::uint32_t*) = nullptr;
+            using SkillProgressFn = void(void*, RE::ActorValue, float*, float*, float*, std::uint32_t*);
+            SkillProgressFn* originalSkillRing = nullptr;
+            SkillProgressFn* originalSkillCard = nullptr;
             float (*originalModifier)(RE::Actor*, std::uint32_t, RE::ActorValue) = nullptr;
             const char* (*originalValueColor)(RE::ActorValue) = nullptr;
             REL::Relocation<float(RE::ActorValueOwner*, RE::ActorValue)> originalCurrentValue;
@@ -215,16 +264,38 @@ namespace FollowerSkillsMenu::MenuTest {
                 return originalBaseValue(a_owner, a_value);
             }
 
-            void SkillProgress(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
-                               float* a_threshold, std::uint32_t* a_legendaryCount) {
+            void FollowerSkillProgress(RE::ActorValue a_skill, float* a_level, float* a_xp, float* a_threshold,
+                                       std::uint32_t* a_legendaryCount) {
+                *a_level = FollowerValues()->GetBaseActorValue(a_skill);
+                *a_xp = 0.0f;
+                *a_threshold = 1.0f;
+                *a_legendaryCount = 0;
+            }
+
+            void SkillRing(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
+                           float* a_threshold, std::uint32_t* a_legendaryCount) {
                 if (ViewedFollower::IsSet()) {
-                    *a_level = FollowerValues()->GetBaseActorValue(a_skill);
-                    *a_xp = 0.0f;
-                    *a_threshold = 1.0f;
-                    *a_legendaryCount = 0;
+                    FollowerSkillProgress(a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
                     return;
                 }
-                originalSkillProgress(a_playerSkills, a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
+                static thread_local bool inside = false;
+                if (inside) {
+                    static REL::Relocation<SkillProgressFn> gameSkillProgress{REL::RelocationID(40552, 41559)};
+                    gameSkillProgress(a_playerSkills, a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
+                    return;
+                }
+                inside = true;
+                originalSkillRing(a_playerSkills, a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
+                inside = false;
+            }
+
+            void SkillCard(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
+                           float* a_threshold, std::uint32_t* a_legendaryCount) {
+                if (ViewedFollower::IsSet()) {
+                    FollowerSkillProgress(a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
+                    return;
+                }
+                originalSkillCard(a_playerSkills, a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
             }
 
             float ModifierValue(RE::Actor* a_actor, std::uint32_t a_modifier, RE::ActorValue a_value) {
@@ -248,9 +319,15 @@ namespace FollowerSkillsMenu::MenuTest {
                 originalCurrentValue = playerValueOwner.write_vfunc(1, CurrentValue);
                 originalBaseValue = playerValueOwner.write_vfunc(3, BaseValue);
 
-                RedirectCalls(ForRuntime(skillProgressCallsSE, skillProgressCallsAE, skillProgressCalls17104), SkillProgress, originalSkillProgress);
+                RedirectCalls(ForRuntime(skillRingCallsSE, skillRingCallsAE, skillRingCalls17104), SkillRing, originalSkillRing);
+                RedirectCalls(ForRuntime(skillCardCallsSE, skillCardCallsAE, skillCardCalls17104), SkillCard, originalSkillCard);
                 RedirectCalls(ForRuntime(modifierCallsSE, modifierCallsAE, modifierCalls17104), ModifierValue, originalModifier);
                 RedirectCalls(ForRuntime(valueColorCallsSE, valueColorCallsAE, valueColorCalls17104), ValueColor, originalValueColor);
+            }
+
+            void Reclaim() {
+                const auto site = ForRuntime(skillRingCallsSE, skillRingCallsAE, skillRingCalls17104)[0];
+                ReclaimCallSite("skill XP ring", site, SkillRing, originalSkillRing);
             }
         }
 
@@ -336,21 +413,14 @@ namespace FollowerSkillsMenu::MenuTest {
                 {"GetLevel", ForRuntime(CharacterLevel::getLevelCallsSE, CharacterLevel::getLevelCallsAE, CharacterLevel::getLevelCalls17104), REL::RelocationID(36344, 37334)},
                 {"level XP", ForRuntime(CharacterLevel::levelProgressCallsSE, CharacterLevel::levelProgressCallsAE, CharacterLevel::levelProgressCalls17104), REL::RelocationID(40553, 41560)},
                 {"level-up ready", ForRuntime(CharacterLevel::levelUpReadyCallsSE, CharacterLevel::levelUpReadyCallsAE, CharacterLevel::levelUpReadyCalls17104), REL::RelocationID(40558, 41565)},
-                {"skill XP", ForRuntime(ActorValues::skillProgressCallsSE, ActorValues::skillProgressCallsAE, ActorValues::skillProgressCalls17104), REL::RelocationID(40552, 41559)},
+                {"skill XP ring", ForRuntime(ActorValues::skillRingCallsSE, ActorValues::skillRingCallsAE, ActorValues::skillRingCalls17104), REL::RelocationID(40552, 41559)},
+                {"skill XP card", ForRuntime(ActorValues::skillCardCallsSE, ActorValues::skillCardCallsAE, ActorValues::skillCardCalls17104), REL::RelocationID(40552, 41559)},
                 {"AV modifier", ForRuntime(ActorValues::modifierCallsSE, ActorValues::modifierCallsAE, ActorValues::modifierCalls17104), REL::RelocationID(37524, 38469)},
                 {"value colour", ForRuntime(ActorValues::valueColorCallsSE, ActorValues::valueColorCallsAE, ActorValues::valueColorCalls17104), REL::RelocationID(52059, 52945)},
                 {"name", ForRuntime(Header::nameCallsSE, Header::nameCallsAE, Header::nameCalls17104), REL::RelocationID(19355, 19782)},
                 {"actor base", ForRuntime(Header::actorBaseCallsSE, Header::actorBaseCallsAE, Header::actorBaseCalls17104), REL::RelocationID(36675, 37683)},
                 {"perk points", ForRuntime(Buying::perkPointCallsSE, Buying::perkPointCallsAE, Buying::perkPointCalls17104), REL::RelocationID(51664, 52537)},
             };
-        }
-
-        std::uintptr_t CallTarget(std::uintptr_t a_site) {
-            const auto* bytes = reinterpret_cast<const std::uint8_t*>(a_site);
-            if (bytes[0] != 0xE8) return 0;
-            std::int32_t offset = 0;
-            std::memcpy(&offset, bytes + 1, sizeof(offset));
-            return a_site + 5 + offset;
         }
 
         // Sites already hooked by another DLL pass and are chained
@@ -452,6 +522,9 @@ namespace FollowerSkillsMenu::MenuTest {
         }
         auto* ui = RE::UI::GetSingleton();
         if (!a_follower || !ui || ui->IsMenuOpen(RE::StatsMenu::MENU_NAME)) return;
+
+        CharacterLevel::Reclaim();
+        ActorValues::Reclaim();
 
         FollowerProgress::CatchUpWithLevel(a_follower);
         ViewedFollower::Show(a_follower);
