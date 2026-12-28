@@ -249,15 +249,20 @@ namespace FollowerSkillsMenu::MenuTest {
 
             RE::ActorValueOwner* FollowerValues() { return ViewedFollower::Get()->AsActorValueOwner(); }
 
+            // Custom Skills Framework uses made up AV ids that only the player path knows, an NPC read with one crashes
+            bool IsCustomSkill(RE::ActorValue a_value) {
+                return static_cast<std::uint32_t>(a_value) >= static_cast<std::uint32_t>(RE::ActorValue::kTotal);
+            }
+
             float CurrentValue(RE::ActorValueOwner* a_owner, RE::ActorValue a_value) {
-                if (ViewedFollower::IsSet() && CalledFromStatsMenu(_ReturnAddress())) {
+                if (ViewedFollower::IsSet() && !IsCustomSkill(a_value) && CalledFromStatsMenu(_ReturnAddress())) {
                     return FollowerValues()->GetActorValue(a_value);
                 }
                 return originalCurrentValue(a_owner, a_value);
             }
 
             float BaseValue(RE::ActorValueOwner* a_owner, RE::ActorValue a_value) {
-                if (ViewedFollower::IsSet() && CalledFromStatsMenu(_ReturnAddress())) {
+                if (ViewedFollower::IsSet() && !IsCustomSkill(a_value) && CalledFromStatsMenu(_ReturnAddress())) {
                     const float base = FollowerValues()->GetBaseActorValue(a_value);
                     return (std::min)(base, legendaryThreshold - 1.0f);
                 }
@@ -274,7 +279,7 @@ namespace FollowerSkillsMenu::MenuTest {
 
             void SkillRing(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
                            float* a_threshold, std::uint32_t* a_legendaryCount) {
-                if (ViewedFollower::IsSet()) {
+                if (ViewedFollower::IsSet() && !IsCustomSkill(a_skill)) {
                     FollowerSkillProgress(a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
                     return;
                 }
@@ -291,7 +296,7 @@ namespace FollowerSkillsMenu::MenuTest {
 
             void SkillCard(void* a_playerSkills, RE::ActorValue a_skill, float* a_level, float* a_xp,
                            float* a_threshold, std::uint32_t* a_legendaryCount) {
-                if (ViewedFollower::IsSet()) {
+                if (ViewedFollower::IsSet() && !IsCustomSkill(a_skill)) {
                     FollowerSkillProgress(a_skill, a_level, a_xp, a_threshold, a_legendaryCount);
                     return;
                 }
@@ -299,12 +304,13 @@ namespace FollowerSkillsMenu::MenuTest {
             }
 
             float ModifierValue(RE::Actor* a_actor, std::uint32_t a_modifier, RE::ActorValue a_value) {
+                if (IsCustomSkill(a_value)) return originalModifier(a_actor, a_modifier, a_value);
                 return originalModifier(ViewedFollower::FollowerIfPlayer(a_actor), a_modifier, a_value);
             }
 
             const char* ValueColor(RE::ActorValue a_value) {
                 auto* follower = ViewedFollower::Get();
-                if (!follower) return originalValueColor(a_value);
+                if (!follower || IsCustomSkill(a_value)) return originalValueColor(a_value);
 
                 auto* values = follower->AsActorValueOwner();
                 const float difference = values->GetActorValue(a_value) -
@@ -464,6 +470,13 @@ namespace FollowerSkillsMenu::MenuTest {
             return actor && !actor->IsPlayerRef() ? actor : nullptr;
         }
 
+        // The constellation art is see-through, the menu fades the world back in when it closes
+        void FadeWorldToBlack() {
+            using FadeFn = void(bool a_fadeOut, bool a_black, float a_seconds, bool a_stayFaded, float a_delay);
+            static REL::Relocation<FadeFn> fadeGame{REL::RelocationID(51909, 52847)};
+            fadeGame(true, true, 1.0f, true, 0.0f);
+        }
+
         void OpenForSelectedFollower() {
             auto* follower = ConsoleSelectedActor();
             if (!follower) {
@@ -531,6 +544,7 @@ namespace FollowerSkillsMenu::MenuTest {
         logger::info("[FSM] opening StatsMenu for {} ({:08X}) level {}", a_follower->GetName(),
                      a_follower->GetFormID(), a_follower->GetLevel());
         if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+            FadeWorldToBlack();
             queue->AddMessage(RE::StatsMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
         }
     }
