@@ -8,7 +8,8 @@ Follower Skills Menu is an SKSE plugin for Skyrim Special Edition and Anniversar
 - **Vanilla Skills Menu:** Uses the same constellation screen as your own skills.
 - **Their Perks, Their Points:** Followers use their own perk points, never yours. They start with points based on their level, minus perks they already have, and gain one more with each level.
 - **Saved Per Playthrough:** Purchased perks and unused points are saved with your SKSE co-save.
-- **Perk Overhaul Support:** Tested on AE 1.6.1170 with Ordinator, Vokrii, Adamant, Custom Skills Framework, Constellations, and Experience.
+- **Perk Overhaul Support:** Works with Ordinator, Vokrii, Adamant, Custom Skills Framework, Constellations, and Experience.
+- **Tested Versions:** Tested in game on SE 1.5.97, AE 1.6.1170, and AE 1.7.104 with vanilla perks. The perk overhauls were tested on AE 1.6.1170 only.
 
 ---
 
