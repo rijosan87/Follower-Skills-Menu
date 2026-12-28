@@ -2,6 +2,6 @@
 
 namespace FollowerSkillsMenu::MenuTest {
     void Install();
-    void RegisterInput();
+    void RegisterCloseWatcher();
     void OpenSkillsMenuFor(RE::Actor* a_follower);
 }

@@ -462,28 +462,12 @@ namespace FollowerSkillsMenu::MenuTest {
         }
 
         bool hooksInstalled = false;
-        constexpr std::uint32_t openKey = 0x4C;  // NumPad5 DirectInput scan code
-
-        RE::Actor* ConsoleSelectedActor() {
-            auto selected = RE::Console::GetSelectedRef();
-            auto* actor = selected ? selected->As<RE::Actor>() : nullptr;
-            return actor && !actor->IsPlayerRef() ? actor : nullptr;
-        }
 
         // The constellation art is see-through, the menu fades the world back in when it closes
         void FadeWorldToBlack() {
             using FadeFn = void(bool a_fadeOut, bool a_black, float a_seconds, bool a_stayFaded, float a_delay);
             static REL::Relocation<FadeFn> fadeGame{REL::RelocationID(51909, 52847)};
             fadeGame(true, true, 1.0f, true, 0.0f);
-        }
-
-        void OpenForSelectedFollower() {
-            auto* follower = ConsoleSelectedActor();
-            if (!follower) {
-                RE::SendHUDMessage::ShowHUDMessage("[FSM] Select a follower in the console first", nullptr, false);
-                return;
-            }
-            OpenSkillsMenuFor(follower);
         }
 
         class StatsMenuClosedWatcher : public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
@@ -500,28 +484,6 @@ namespace FollowerSkillsMenu::MenuTest {
                 if (statsMenuClosed && ViewedFollower::IsSet()) {
                     logger::info("[FSM] StatsMenu closed, back to the player");
                     ViewedFollower::Clear();
-                }
-                return RE::BSEventNotifyControl::kContinue;
-            }
-        };
-
-        class OpenKeyWatcher : public RE::BSTEventSink<RE::InputEvent*> {
-        public:
-            static OpenKeyWatcher* GetSingleton() {
-                static OpenKeyWatcher watcher;
-                return &watcher;
-            }
-
-            RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_events,
-                                                  RE::BSTEventSource<RE::InputEvent*>*) override {
-                auto* ui = RE::UI::GetSingleton();
-                if (!a_events || !ui || ui->GameIsPaused()) return RE::BSEventNotifyControl::kContinue;
-
-                for (auto* event = *a_events; event; event = event->next) {
-                    auto* button = event->AsButtonEvent();
-                    const bool openKeyPressed = button && button->GetDevice() == RE::INPUT_DEVICE::kKeyboard &&
-                                                button->IsDown() && button->GetIDCode() == openKey;
-                    if (openKeyPressed) OpenForSelectedFollower();
                 }
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -568,10 +530,7 @@ namespace FollowerSkillsMenu::MenuTest {
         logger::info("[FSM] menu hooks installed");
     }
 
-    void RegisterInput() {
-        if (auto* input = RE::BSInputDeviceManager::GetSingleton()) {
-            input->AddEventSink(OpenKeyWatcher::GetSingleton());
-        }
+    void RegisterCloseWatcher() {
         if (auto* ui = RE::UI::GetSingleton()) {
             ui->AddEventSink(StatsMenuClosedWatcher::GetSingleton());
         }

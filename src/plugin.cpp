@@ -1,6 +1,7 @@
 #include "../includes/PCH.h"
 
 #include "../includes/MenuTest.h"
+#include "../includes/FollowerPicker.h"
 #include "../includes/FollowerProgress.h"
 
 #include <ShlObj.h>
@@ -35,7 +36,17 @@ namespace FollowerSkillsMenu {
     static void OnGameStage(SKSE::MessagingInterface::Message* stage) {
         switch (stage->type) {
             case SKSE::MessagingInterface::kInputLoaded:
-                MenuTest::RegisterInput();
+                MenuTest::RegisterCloseWatcher();
+                break;
+
+            case SKSE::MessagingInterface::kDataLoaded:
+                FollowerPicker::RegisterCastWatcher();
+                break;
+
+            // Saves from before the mod was installed lack the power
+            case SKSE::MessagingInterface::kPostLoadGame:
+            case SKSE::MessagingInterface::kNewGame:
+                FollowerPicker::GivePowerToPlayer();
                 break;
 
             default:
