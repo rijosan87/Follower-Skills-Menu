@@ -1,6 +1,6 @@
 #pragma once
 
-namespace FollowerSkillsMenu::MenuTest {
+namespace FollowerSkillsMenu::FollowerStatsMenu {
     void Install();
     void RegisterCloseWatcher();
     void OpenSkillsMenuFor(RE::Actor* a_follower);

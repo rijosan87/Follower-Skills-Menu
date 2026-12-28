@@ -1,13 +1,13 @@
 #include "../includes/PCH.h"
 
 #include "../includes/FollowerProgress.h"
-#include "../includes/MenuTest.h"
+#include "../includes/FollowerStatsMenu.h"
 
 #include <Windows.h>
 #include <intrin.h>
 #include <span>
 
-namespace FollowerSkillsMenu::MenuTest {
+namespace FollowerSkillsMenu::FollowerStatsMenu {
 
     namespace {
 

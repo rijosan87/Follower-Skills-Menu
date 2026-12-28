@@ -1,7 +1,7 @@
 #include "../includes/PCH.h"
 
 #include "../includes/FollowerPicker.h"
-#include "../includes/MenuTest.h"
+#include "../includes/FollowerStatsMenu.h"
 
 namespace FollowerSkillsMenu::FollowerPicker {
 
@@ -47,7 +47,7 @@ namespace FollowerSkillsMenu::FollowerPicker {
                 const auto chosen = followers[a_button];
                 // The message box answers from the UI thread, open the menu on the main one
                 SKSE::GetTaskInterface()->AddTask([chosen] {
-                    if (auto actor = chosen.get()) MenuTest::OpenSkillsMenuFor(actor.get());
+                    if (auto actor = chosen.get()) FollowerStatsMenu::OpenSkillsMenuFor(actor.get());
                 });
             }
 

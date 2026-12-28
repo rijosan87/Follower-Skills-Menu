@@ -1,6 +1,6 @@
 #include "../includes/PCH.h"
 
-#include "../includes/MenuTest.h"
+#include "../includes/FollowerStatsMenu.h"
 #include "../includes/FollowerPicker.h"
 #include "../includes/FollowerProgress.h"
 
@@ -36,7 +36,7 @@ namespace FollowerSkillsMenu {
     static void OnGameStage(SKSE::MessagingInterface::Message* stage) {
         switch (stage->type) {
             case SKSE::MessagingInterface::kInputLoaded:
-                MenuTest::RegisterCloseWatcher();
+                FollowerStatsMenu::RegisterCloseWatcher();
                 break;
 
             case SKSE::MessagingInterface::kDataLoaded:
@@ -62,7 +62,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
     StartLogFile();
 
     FollowerProgress::RegisterSerialization();
-    MenuTest::Install();
+    FollowerStatsMenu::Install();
 
     if (auto* messaging = SKSE::GetMessagingInterface()) {
         messaging->RegisterListener(OnGameStage);
