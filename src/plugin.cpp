@@ -1,8 +1,10 @@
 #include "../includes/PCH.h"
 
+#include "../includes/AboutPage.h"
 #include "../includes/FollowerStatsMenu.h"
 #include "../includes/FollowerPicker.h"
 #include "../includes/FollowerProgress.h"
+#include "../includes/VersionNotice.h"
 
 #include <ShlObj.h>
 
@@ -33,14 +35,25 @@ namespace FollowerSkillsMenu {
         spdlog::set_default_logger(std::move(log));
     }
 
+    static void LogVersions(const SKSE::LoadInterface* a_skse) {
+        logger::info("Follower Skills Menu {} loading, Skyrim {}, SKSE {}",
+                     VersionNotice::CurrentVersion(), a_skse->RuntimeVersion().string("."),
+                     REL::Version::unpack(a_skse->SKSEVersion()).string("."));
+    }
+
     static void OnGameStage(SKSE::MessagingInterface::Message* stage) {
         switch (stage->type) {
             case SKSE::MessagingInterface::kInputLoaded:
                 FollowerStatsMenu::RegisterCloseWatcher();
+                FollowerPicker::RegisterHotkey();
                 break;
 
             case SKSE::MessagingInterface::kDataLoaded:
+                FollowerPicker::TranslateEspText();
                 FollowerPicker::RegisterCastWatcher();
+                FollowerPicker::RegisterDialogueLine();
+                AboutPage::Register();
+                VersionNotice::Register();
                 break;
 
             // Saves from before the mod was installed lack the power
@@ -60,6 +73,7 @@ extern "C" DLLEXPORT bool SKSEPlugin_Load(const SKSE::LoadInterface* a_skse) {
 
     SKSE::Init(a_skse);
     StartLogFile();
+    LogVersions(a_skse);
 
     FollowerProgress::RegisterSerialization();
     FollowerStatsMenu::Install();

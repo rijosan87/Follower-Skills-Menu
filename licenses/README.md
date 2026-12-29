@@ -24,3 +24,4 @@ These are the libraries used by the build, directly or through CommonLibSSE-NG.
 | toml11 | MIT |
 | rapidcsv | BSD-3-Clause |
 | Xbyak | BSD-3-Clause |
+| SKSE Menu Framework header | LGPL-2.1 |

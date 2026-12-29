@@ -2,6 +2,7 @@
 
 #include "../includes/FollowerProgress.h"
 #include "../includes/FollowerStatsMenu.h"
+#include "../includes/Translation.h"
 
 #include <Windows.h>
 #include <intrin.h>
@@ -492,7 +493,9 @@ namespace FollowerSkillsMenu::FollowerStatsMenu {
 
     void OpenSkillsMenuFor(RE::Actor* a_follower) {
         if (!hooksInstalled) {
-            RE::SendHUDMessage::ShowHUDMessage("[FSM] Menu hooks not installed (needs 1.5.97, 1.6.1170 or 1.7.104)", nullptr, false);
+            RE::SendHUDMessage::ShowHUDMessage(
+                Translated("$FSM_UnsupportedGame", "Follower Skills Menu needs Skyrim 1.5.97, 1.6.1170 or 1.7.104").c_str(),
+                nullptr, false);
             return;
         }
         auto* ui = RE::UI::GetSingleton();

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 # Project name = the SKSE .dll name.
-project(FollowerSkillsMenu VERSION 0.1.0.0 LANGUAGES CXX)
+project(FollowerSkillsMenu VERSION 1.0.1 LANGUAGES CXX)
 
 # Auto-deploy the built .dll into a Skyrim/MO2 mods folder if the matching
 # env var is set. Same convention every plugin in this workspace uses.
@@ -47,9 +47,11 @@ include("${CLIB_SOURCE_DIR}/cmake/CommonLibSSE.cmake")
 
 add_commonlibsse_plugin(${PROJECT_NAME} MINIMUM_SKSE_VERSION 2.0.17 SOURCES
     src/plugin.cpp
+    src/AboutPage.cpp
     src/FollowerProgress.cpp
     src/FollowerPicker.cpp
     src/FollowerStatsMenu.cpp
+    src/VersionNotice.cpp
 )
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
